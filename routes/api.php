@@ -4,6 +4,7 @@ use App\Http\Controllers\ActiveProjectController;
 use App\Http\Controllers\AdvancedSegmentController;
 use App\Http\Controllers\AttributionController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CacheController;
 use App\Http\Controllers\ChartController;
 use App\Http\Controllers\GoalController;
 use App\Http\Controllers\HealthController;
@@ -17,6 +18,7 @@ use App\Http\Controllers\SystemStatusController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/health', [HealthController::class, 'show']);
+Route::get('/clear-cache', [CacheController::class, 'clear']);
 
 // NEW: Local stand-in for the real third-party custom model endpoint (dev/test only).
 Route::post('/internal/custom-model-dummy', [CustomModelDummyController::class, 'accept']);

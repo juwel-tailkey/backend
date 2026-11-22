@@ -12,11 +12,20 @@ use App\Services\Project\ActiveProjectService;
 use App\Services\Settings\AppSettingsService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Validator;
 use RuntimeException;
 
 class ReportGeneratorController extends Controller
 {
+    /**
+     * How long an identical generate request (same report, project, and
+     * payload) is served from the cache. The store is the default cache
+     * driver (file today); pointing CACHE_DRIVER at redis later needs no
+     * change here.
+     */
+    private const PAYLOAD_CACHE_MINUTES = 30;
+
     public function __construct(
         private readonly ActiveProjectService $activeProject,
         private readonly AppSettingsService $settings
@@ -79,22 +88,103 @@ class ReportGeneratorController extends Controller
         }
 
         $requestHash = $this->hashPayload($payload);
+        $cacheKey = $this->cacheKey($report, $project, $requestHash);
+
+        $cached = $this->getCachedGenerateResponse($cacheKey);
+        if ($cached !== null) {
+            $status = ($cached['source'] ?? null) === 'custom_model' ? 202 : 200;
+
+            return response()->json($cached, $status);
+        }
 
         $reused = $this->findReusableGenerator($report, $project, $requestHash);
         if ($reused) {
-            return response()->json([
+            $body = [
                 'source' => 'cached',
                 'report_generator_id' => $reused->id,
-            ] + $this->normalizeResponseObject($reused));
+            ] + $this->normalizeResponseObject($reused);
+            $this->storeCachedResponse($cacheKey, $body);
+
+            return response()->json($body);
         }
 
         $source = $this->settings->reportSource();
 
         if ($source === AppSettingsService::REPORT_SOURCE_CUSTOM_MODEL) {
-            return $this->generateViaCustomModel($report, $project, $user, $payload, $requestHash);
+            return $this->generateViaCustomModel($report, $project, $user, $payload, $requestHash, $cacheKey);
         }
 
-        return $this->generateDirectlyFromBigQuery($report, $project, $user, $payload, $requestHash);
+        return $this->generateDirectlyFromBigQuery($report, $project, $user, $payload, $requestHash, $cacheKey);
+    }
+
+    /**
+     * Cache key for one generate request. Report and project are part of the
+     * key so the same payload on a different report or project cannot collide.
+     * The active pipeline is included so a report_source change is not served
+     * a response from the other path.
+     */
+    private function cacheKey(Report $report, Project $project, string $requestHash): string
+    {
+        return sprintf(
+            'report_generator:%d:%d:%s:%s',
+            $report->id,
+            $project->id,
+            $this->settings->reportSource(),
+            $requestHash
+        );
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function getCachedGenerateResponse(string $cacheKey): ?array
+    {
+        $cached = Cache::get($cacheKey);
+
+        if (! is_array($cached)) {
+            return null;
+        }
+
+        if (($cached['source'] ?? null) !== 'custom_model') {
+            $cached['source'] = 'cached';
+
+            return $cached;
+        }
+
+        $generator = ReportGenerator::query()->find($cached['report_generator_id'] ?? 0);
+
+        if (! $generator || $generator->status === ReportGenerator::STATUS_FAILED) {
+            Cache::forget($cacheKey);
+
+            return null;
+        }
+
+        if ($generator->status === ReportGenerator::STATUS_COMPLETED) {
+            $normalized = $this->normalizeResponseObject($generator);
+            $body = [
+                'source' => 'cached',
+                'report_generator_id' => $generator->id,
+            ];
+
+            if (is_array($normalized)) {
+                $body += $normalized;
+            }
+
+            return $body;
+        }
+
+        $cached['status'] = $generator->status;
+        $cached['progress_percentage'] = $generator->progress_percentage;
+
+        return $cached;
+    }
+
+    /**
+     * @param  array<string, mixed>  $body
+     */
+    private function storeCachedResponse(string $cacheKey, array $body): void
+    {
+        Cache::put($cacheKey, $body, now()->addMinutes(self::PAYLOAD_CACHE_MINUTES));
     }
 
     /**
@@ -192,7 +282,8 @@ class ReportGeneratorController extends Controller
         Project $project,
         User $user,
         array $payload,
-        string $requestHash
+        string $requestHash,
+        string $cacheKey
     ): JsonResponse {
         $handlerClass = config("report_handlers.{$report->slug}");
 
@@ -224,7 +315,10 @@ class ReportGeneratorController extends Controller
             'response_object' => $result,
         ]);
 
-        return response()->json($result + ['source' => 'bigquery']);
+        $response = $result + ['source' => 'bigquery'];
+        $this->storeCachedResponse($cacheKey, $response);
+
+        return response()->json($response);
     }
 
     private function generateViaCustomModel(
@@ -232,7 +326,8 @@ class ReportGeneratorController extends Controller
         Project $project,
         User $user,
         array $payload,
-        string $requestHash
+        string $requestHash,
+        string $cacheKey
     ): JsonResponse {
         $generator = ReportGenerator::create([
             'report_id' => $report->id,
@@ -247,11 +342,14 @@ class ReportGeneratorController extends Controller
 
         TriggerCustomModelReportJob::dispatch($generator->id);
 
-        return response()->json([
+        $response = [
             'source' => 'custom_model',
             'report_generator_id' => $generator->id,
             'status' => $generator->status,
             'progress_percentage' => $generator->progress_percentage,
-        ], 202);
+        ];
+        $this->storeCachedResponse($cacheKey, $response);
+
+        return response()->json($response, 202);
     }
 }
