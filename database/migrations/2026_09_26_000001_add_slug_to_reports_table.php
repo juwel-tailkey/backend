@@ -10,6 +10,10 @@ return new class extends Migration
 {
     public function up(): void
     {
+        if (! Schema::hasTable('reports')) {
+            return;
+        }
+
         Schema::table('reports', function (Blueprint $table) {
             if (! Schema::hasColumn('reports', 'slug')) {
                 $table->string('slug')->nullable()->unique()->after('title');

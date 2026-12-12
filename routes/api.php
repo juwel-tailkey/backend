@@ -4,6 +4,7 @@ use App\Http\Controllers\ActiveProjectController;
 use App\Http\Controllers\AdvancedSegmentController;
 use App\Http\Controllers\AttributionController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\BillingController;
 use App\Http\Controllers\CacheController;
 use App\Http\Controllers\DashboardSummaryController;
 use App\Http\Controllers\ChartController;
@@ -17,6 +18,8 @@ use App\Http\Controllers\SegmentController;
 use App\Http\Controllers\SetupController;
 use App\Http\Controllers\SystemStatusController;
 use Illuminate\Support\Facades\Route;
+use Laravel\Cashier\Http\Controllers\WebhookController;
+use Laravel\Cashier\Http\Middleware\VerifyWebhookSignature;
 
 Route::get('/health', [HealthController::class, 'show']);
 Route::get('/clear-cache', [CacheController::class, 'clear']);
@@ -31,11 +34,28 @@ Route::get('/system/advanced-attribution-status', [SystemStatusController::class
 Route::post('/register', [AuthController::class, 'register']);
 Route::post('/login', [AuthController::class, 'login']);
 
+Route::post('/stripe/webhook', [WebhookController::class, 'handleWebhook'])
+    ->middleware(VerifyWebhookSignature::class);
+
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/user', [AuthController::class, 'user']);
     Route::get('/active-project', [ActiveProjectController::class, 'show']);
     Route::post('/logout', [AuthController::class, 'logout']);
 
+    Route::get('/projects', [ProjectController::class, 'index']);
+    Route::get('/projects/{project}', [ProjectController::class, 'show']);
+
+    Route::get('/billing/status', [BillingController::class, 'status']);
+    Route::get('/billing', [BillingController::class, 'show']);
+    Route::post('/billing/setup-intent', [BillingController::class, 'setupIntent']);
+    Route::post('/billing/payment-method', [BillingController::class, 'updatePaymentMethod']);
+    Route::put('/billing/customer', [BillingController::class, 'updateCustomer']);
+    Route::post('/billing/subscription', [BillingController::class, 'subscribe']);
+    Route::post('/billing/subscription/cancel', [BillingController::class, 'cancel']);
+    Route::post('/billing/subscription/resume', [BillingController::class, 'resume']);
+    Route::get('/billing/invoices/{invoice}/download', [BillingController::class, 'downloadInvoice']);
+
+    Route::middleware('billing.access')->group(function () {
     Route::get('/attribution/source-traffic', [AttributionController::class, 'sourceTraffic']);
     Route::get('/attribution/entry-points', [AttributionController::class, 'entryPoints']);
     Route::get('/attribution/exit-points', [AttributionController::class, 'exitPoints']);
@@ -56,8 +76,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/setup/complete', [SetupController::class, 'complete']);
     Route::post('/setup/users', [SetupController::class, 'addUser']);
 
-    Route::get('/projects', [ProjectController::class, 'index']);
-    Route::get('/projects/{project}', [ProjectController::class, 'show']);
     Route::put('/projects/{project}/activate', [ProjectController::class, 'activate']);
     Route::get('/projects/{project}/goals', [ProjectController::class, 'goals']);
     Route::put('/projects/{project}/goal', [ProjectController::class, 'updateGoal']);
@@ -99,4 +117,5 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/reports/catalog', [ReportGeneratorController::class, 'catalog']);
     Route::post('/reports/generate', [ReportGeneratorController::class, 'generate']);
     Route::get('/reports/generate/{reportGenerator}', [ReportGeneratorController::class, 'status']);
+    });
 });

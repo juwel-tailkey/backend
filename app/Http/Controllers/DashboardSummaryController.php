@@ -46,11 +46,13 @@ class DashboardSummaryController extends Controller
                     'segmentId' => null,
                 ]);
         } catch (\Throwable) {
-            return response()->json(['error' => 'Unable to load dashboard summary.'], 502);
+            return response()->json(['error' => 'Unable to reach the dashboard summary service.'], 502);
         }
 
         if (! $response->successful()) {
-            return response()->json(['error' => 'Unable to load dashboard summary.'], 502);
+            return response()->json([
+                'error' => 'Dashboard summary service returned '.$response->status().'.',
+            ], 502);
         }
 
         $body = $response->json();

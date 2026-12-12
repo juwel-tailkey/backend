@@ -8,6 +8,10 @@ return new class extends Migration
 {
     public function up(): void
     {
+        if (! Schema::hasTable('report_generators')) {
+            return;
+        }
+
         Schema::table('report_generators', function (Blueprint $table) {
             if (! Schema::hasColumn('report_generators', 'request_hash')) {
                 $table->string('request_hash', 32)->nullable()->after('request_object');

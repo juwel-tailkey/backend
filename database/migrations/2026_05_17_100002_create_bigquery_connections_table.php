@@ -8,7 +8,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('bigquery_connections', function (Blueprint $table) {
+        Schema::create('big_query_connections', function (Blueprint $table) {
             $table->id();
             $table->foreignId('project_id')->unique()->constrained()->cascadeOnDelete();
             $table->string('gcp_project_id');
@@ -25,6 +25,6 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::dropIfExists('bigquery_connections');
+        Schema::dropIfExists('big_query_connections');
     }
 };

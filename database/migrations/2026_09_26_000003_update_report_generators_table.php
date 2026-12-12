@@ -9,6 +9,10 @@ return new class extends Migration
 {
     public function up(): void
     {
+        if (! Schema::hasTable('report_generators') || Schema::getConnection()->getDriverName() !== 'mysql') {
+            return;
+        }
+
         // response_object must be nullable: freshly-created generators start
         // with status=init and no result yet. Raw SQL avoids a doctrine/dbal
         // dependency just for a column modify.

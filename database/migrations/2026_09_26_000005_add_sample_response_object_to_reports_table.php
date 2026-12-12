@@ -8,6 +8,10 @@ return new class extends Migration
 {
     public function up(): void
     {
+        if (! Schema::hasTable('reports')) {
+            return;
+        }
+
         Schema::table('reports', function (Blueprint $table) {
             if (! Schema::hasColumn('reports', 'sample_response_object')) {
                 $table->longText('sample_response_object')->nullable()->after('description');

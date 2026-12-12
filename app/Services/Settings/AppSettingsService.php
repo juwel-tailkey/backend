@@ -24,6 +24,8 @@ class AppSettingsService
      */
     public const REPORT_REUSE_WINDOW_MINUTES = 'report_reuse_window_minutes';
 
+    public const TRIAL_DAYS = 'trial_days';
+
     public function get(string $key, ?string $default = null): ?string
     {
         $value = Setting::query()->where('key', $key)->value('value');
@@ -44,5 +46,12 @@ class AppSettingsService
     public function reportReuseWindowMinutes(): int
     {
         return max(0, (int) $this->get(self::REPORT_REUSE_WINDOW_MINUTES, '0'));
+    }
+
+    public function trialDays(): int
+    {
+        $days = $this->get(self::TRIAL_DAYS, '15');
+
+        return max(0, (int) $days);
     }
 }
