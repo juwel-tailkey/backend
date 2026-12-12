@@ -98,15 +98,48 @@ class DashboardSummaryController extends Controller
             $body = $body['summary'];
         }
 
+        $performance = isset($body['performanceData']) && is_array($body['performanceData'])
+            ? $body['performanceData']
+            : $body;
+
+        $performanceData = [
+            'goalBoundSessions' => $this->metricValue($performance, ['goalBoundSessions', 'goal_bound_sessions']),
+            'goalBoundSessionsChangePercent' => $this->metricChange($performance, ['goalBoundSessionsChangePercent', 'goal_bound_sessions_change_percent'], ['goalBoundSessions', 'goal_bound_sessions']),
+            'conversions' => $this->metricValue($performance, ['conversions']),
+            'conversionsChangePercent' => $this->metricChange($performance, ['conversionsChangePercent', 'conversionChangePercent', 'conversions_change_percent'], ['conversions']),
+            'conversionRate' => $this->metricValue($performance, ['conversionRate', 'conversion_rate', 'goalConversionRate']),
+            'conversionRateChangePoints' => $this->metricChange($performance, ['conversionRateChangePoints', 'conversion_rate_change_points'], ['conversionRate', 'conversion_rate', 'goalConversionRate'], ['changePoints', 'change_points']),
+            'topConvertingChannel' => $this->channelName($performance),
+            'topConvertingChannelShare' => $this->channelShare($performance),
+        ];
+
         return [
-            'goalBoundSessions' => $this->metricValue($body, ['goalBoundSessions', 'goal_bound_sessions']),
-            'goalBoundSessionsChangePercent' => $this->metricChange($body, ['goalBoundSessionsChangePercent', 'goal_bound_sessions_change_percent'], ['goalBoundSessions', 'goal_bound_sessions']),
-            'conversions' => $this->metricValue($body, ['conversions']),
-            'conversionsChangePercent' => $this->metricChange($body, ['conversionsChangePercent', 'conversions_change_percent'], ['conversions']),
-            'conversionRate' => $this->metricValue($body, ['conversionRate', 'conversion_rate', 'goalConversionRate']),
-            'conversionRateChangePoints' => $this->metricChange($body, ['conversionRateChangePoints', 'conversion_rate_change_points'], ['conversionRate', 'conversion_rate', 'goalConversionRate'], ['changePoints', 'change_points']),
-            'topConvertingChannel' => $this->channelName($body),
-            'topConvertingChannelShare' => $this->channelShare($body),
+            'journeyOverview' => $this->journeyOverview($body),
+            'performanceData' => $performanceData,
+            ...$performanceData,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $body
+     * @return array<string, mixed>
+     */
+    private function journeyOverview(array $body): array
+    {
+        $overview = $body['journeyOverview'] ?? $body['journey_overview'] ?? null;
+        if (! is_array($overview)) {
+            $overview = [];
+        }
+
+        return [
+            'conversions' => $this->metricValue($overview, ['conversions']),
+            'conversionChangePercent' => $this->metricChange($overview, ['conversionChangePercent', 'conversionsChangePercent', 'conversions_change_percent'], ['conversions']),
+            'conversionRate' => $this->metricValue($overview, ['conversionRate', 'conversion_rate']),
+            'conversionRateChangePoints' => $this->metricChange($overview, ['conversionRateChangePoints', 'conversion_rate_change_points'], ['conversionRate', 'conversion_rate'], ['changePoints', 'change_points']),
+            'avgTouchpointsToConvert' => $this->metricValue($overview, ['avgTouchpointsToConvert', 'avg_touchpoints_to_convert']),
+            'avgTouchpointsChange' => $this->metricChange($overview, ['avgTouchpointsChange', 'avg_touchpoints_change'], ['avgTouchpointsToConvert', 'avg_touchpoints_to_convert'], ['change', 'delta']),
+            'medianDaysToConvert' => $this->metricValue($overview, ['medianDaysToConvert', 'median_days_to_convert']),
+            'medianDaysChange' => $this->metricChange($overview, ['medianDaysChange', 'median_days_change'], ['medianDaysToConvert', 'median_days_to_convert'], ['change', 'delta']),
         ];
     }
 
@@ -192,7 +225,7 @@ class DashboardSummaryController extends Controller
      */
     private function channelShare(array $body): ?float
     {
-        foreach (['topConvertingChannelShare', 'top_converting_channel_share', 'channelShare'] as $key) {
+        foreach (['topConvertingChannelShare', 'top_converting_channel_share', 'topChannelConversionShare', 'channelShare'] as $key) {
             if (array_key_exists($key, $body)) {
                 return $this->number($body[$key]);
             }
