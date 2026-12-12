@@ -5,6 +5,7 @@ use App\Http\Controllers\AdvancedSegmentController;
 use App\Http\Controllers\AttributionController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CacheController;
+use App\Http\Controllers\DashboardSummaryController;
 use App\Http\Controllers\ChartController;
 use App\Http\Controllers\GoalController;
 use App\Http\Controllers\HealthController;
@@ -93,6 +94,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/projects/{project}/automate/status', [ProjectAutomationController::class, 'checkPopulationStatus']);
 
     // NEW: Generic report generator (direct BigQuery vs custom model)
+    Route::post('/dashboard-summary', [DashboardSummaryController::class, 'show']);
+
     Route::get('/reports/catalog', [ReportGeneratorController::class, 'catalog']);
     Route::post('/reports/generate', [ReportGeneratorController::class, 'generate']);
     Route::get('/reports/generate/{reportGenerator}', [ReportGeneratorController::class, 'status']);

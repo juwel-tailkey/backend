@@ -11,7 +11,7 @@ use RuntimeException;
 
 class ExitPointsReportHandler implements ReportHandler
 {
-    private const RANK_BY_OPTIONS = ['unique_views', 'sessions', 'exit_rate'];
+    private const RANK_BY_OPTIONS = ['unique_views', 'sessions', 'exit_rate', 'exits'];
 
     public function __construct(
         private readonly ExitPointsConversionQueryService $exitPoints

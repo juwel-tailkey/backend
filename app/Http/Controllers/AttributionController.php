@@ -21,7 +21,7 @@ class AttributionController extends Controller
 {
     private const ENTRY_RANK_BY_OPTIONS = ['unique_views', 'sessions', 'cvr_to_goal'];
 
-    private const EXIT_RANK_BY_OPTIONS = ['unique_views', 'sessions', 'exit_rate'];
+    private const EXIT_RANK_BY_OPTIONS = ['unique_views', 'sessions', 'exit_rate', 'exits'];
 
     private const SOURCE_RANK_BY_OPTIONS = ['unique_views', 'sessions', 'bounce_rate', 'engagement_rate'];
 

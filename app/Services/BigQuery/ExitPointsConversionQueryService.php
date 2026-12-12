@@ -11,7 +11,7 @@ use RuntimeException;
 
 class ExitPointsConversionQueryService
 {
-    private const RANK_BY_OPTIONS = ['unique_views', 'sessions', 'exit_rate'];
+    private const RANK_BY_OPTIONS = ['unique_views', 'sessions', 'exit_rate', 'exits'];
 
     private const ROW_LIMIT = 50;
 
@@ -81,7 +81,7 @@ class ExitPointsConversionQueryService
         );
 
         $orderColumn = match ($rankBy) {
-            'sessions' => 'sessions',
+            'sessions', 'exits' => 'sessions',
             'exit_rate' => 'exit_rate',
             default => 'unique_views',
         };

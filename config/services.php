@@ -33,6 +33,7 @@ return [
 
     'custom_model_report' => [
         'endpoint_url' => env('CUSTOM_MODEL_REPORT_URL', 'https://example.com/dummy-report-endpoint'),
+        'summary_url' => env('CUSTOM_MODEL_SUMMARY_URL'),
         // While no real third party exists, calls are handled in-process by
         // CustomModelDummyService instead of an actual HTTP round trip (a
         // self-loopback call would deadlock a single-worker `artisan serve`
