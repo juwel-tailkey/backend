@@ -255,8 +255,16 @@ class ReportGeneratorController extends Controller
     private function normalizeResponseObject(ReportGenerator $reportGenerator): mixed
     {
         $responseObject = $reportGenerator->response_object;
+        $generatedAt = $reportGenerator->status === ReportGenerator::STATUS_COMPLETED
+            ? $reportGenerator->updated_at?->toIso8601String()
+            : null;
 
-        if (! is_array($responseObject) || ! array_is_list($responseObject)) {
+        if (is_array($responseObject) && ! array_is_list($responseObject)) {
+            // When the figures were produced, for the dashboard's "Last updated".
+            return $generatedAt !== null ? $responseObject + ['generatedAt' => $generatedAt] : $responseObject;
+        }
+
+        if (! is_array($responseObject)) {
             return $responseObject;
         }
 
@@ -274,6 +282,7 @@ class ReportGeneratorController extends Controller
                 'end' => $requestObject['end'] ?? null,
             ],
             'rows' => $responseObject,
+            'generatedAt' => $generatedAt,
         ];
     }
 
@@ -315,7 +324,8 @@ class ReportGeneratorController extends Controller
             'response_object' => $result,
         ]);
 
-        $response = $result + ['source' => 'bigquery'];
+        // generatedAt: when the figures were produced, for the dashboard's "Last updated".
+        $response = $result + ['source' => 'bigquery', 'generatedAt' => now()->toIso8601String()];
         $this->storeCachedResponse($cacheKey, $response);
 
         return response()->json($response);

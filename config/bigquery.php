@@ -21,9 +21,13 @@ return [
     'page_impact_max_pages' => (int) env('BQ_PAGE_IMPACT_MAX_PAGES', 75),
     'converting_paths_cache_ttl' => (int) env('BQ_CONVERTING_PATHS_CACHE_TTL', env('BQ_COUNTRY_SESSIONS_CACHE_TTL', 3600)),
     'converting_paths_max_steps' => (int) env('BQ_CONVERTING_PATHS_MAX_STEPS', 4),
+    'converting_paths_row_limit' => (int) env('BQ_CONVERTING_PATHS_ROW_LIMIT', 25),
     'block_flow_cache_ttl' => (int) env('BQ_BLOCK_FLOW_CACHE_TTL', env('BQ_COUNTRY_SESSIONS_CACHE_TTL', 3600)),
     'block_flow_max_pages' => (int) env('BQ_BLOCK_FLOW_MAX_PAGES', 40),
     'block_flow_max_columns' => (int) env('BQ_BLOCK_FLOW_MAX_COLUMNS', 6),
+    // Pages returned per step; the dashboard shows the first 3 and expands to the rest.
+    'block_flow_pages_per_step' => (int) env('BQ_BLOCK_FLOW_PAGES_PER_STEP', 10),
+    'dashboard_summary_cache_ttl' => (int) env('BQ_DASHBOARD_SUMMARY_CACHE_TTL', env('BQ_COUNTRY_SESSIONS_CACHE_TTL', 3600)),
     'block_flow_max_actions' => (int) env('BQ_BLOCK_FLOW_MAX_ACTIONS', 4),
     'block_flow_source_cap' => (int) env('BQ_BLOCK_FLOW_SOURCE_CAP', 100),
 ];

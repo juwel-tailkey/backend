@@ -2,15 +2,23 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Segment;
+use App\Services\BigQuery\DashboardSummaryQueryService;
 use App\Services\Project\ActiveProjectService;
+use App\Services\Settings\AppSettingsService;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
+use RuntimeException;
 
 class DashboardSummaryController extends Controller
 {
-    public function __construct(private readonly ActiveProjectService $activeProject)
-    {
+    public function __construct(
+        private readonly ActiveProjectService $activeProject,
+        private readonly AppSettingsService $settings,
+        private readonly DashboardSummaryQueryService $bigQuerySummary
+    ) {
     }
 
     public function show(Request $request): JsonResponse
@@ -19,12 +27,47 @@ class DashboardSummaryController extends Controller
             'project_id' => ['required', 'integer'],
             'start' => ['required', 'date_format:Y-m-d'],
             'end' => ['required', 'date_format:Y-m-d', 'after_or_equal:start'],
+            'segmentId' => ['nullable', 'integer'],
+            'sourceChannel' => ['nullable', 'string', 'max:255'],
         ]);
 
         try {
             $project = $this->activeProject->findProjectForUser($request->user(), (int) $data['project_id']);
         } catch (\Throwable) {
             return response()->json(['error' => 'Project not found.'], 404);
+        }
+
+        $segment = null;
+        if (! empty($data['segmentId'])) {
+            $segment = Segment::query()
+                ->where('project_id', $project->id)
+                ->where('status', 'active')
+                ->whereKey($data['segmentId'])
+                ->first();
+            if (! $segment) {
+                return response()->json(['error' => 'The selected segment is not available.'], 422);
+            }
+        }
+
+        // Same switch as the reports: with report_source = bigquery the numbers are
+        // read straight from the project's GA4 export instead of the model service.
+        if ($this->settings->reportSource() === AppSettingsService::REPORT_SOURCE_BIGQUERY) {
+            $project->loadMissing('bigQueryConnection');
+            if (! $project->bigQueryConnection?->is_connected) {
+                return response()->json(['error' => 'Connect BigQuery for the current project before viewing reports.'], 422);
+            }
+
+            try {
+                return response()->json($this->bigQuerySummary->fetch(
+                    $project,
+                    Carbon::parse($data['start'])->startOfDay(),
+                    Carbon::parse($data['end'])->startOfDay(),
+                    $segment,
+                    $data['sourceChannel'] ?? null
+                ));
+            } catch (RuntimeException $exception) {
+                return response()->json(['error' => $exception->getMessage()], 422);
+            }
         }
 
         $accessKey = config('services.custom_model_report.access_key');
@@ -43,7 +86,8 @@ class DashboardSummaryController extends Controller
                     'start' => $data['start'],
                     'end' => $data['end'],
                     'compareTo' => 'previous_period',
-                    'segmentId' => null,
+                    'segmentId' => $segment?->id,
+                    'sourceChannel' => $data['sourceChannel'] ?? null,
                 ]);
         } catch (\Throwable) {
             return response()->json(['error' => 'Unable to reach the dashboard summary service.'], 502);

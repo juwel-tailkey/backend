@@ -11,7 +11,8 @@ use RuntimeException;
 
 class TopConvertingPathsQueryService
 {
-    private const ROW_LIMIT = 8;
+    /** How many prior-period paths are read to work out each path's change vs prior. */
+    private const PRIOR_ROW_LIMIT = 1000;
 
     public function __construct(
         private readonly BigQueryClientFactory $clientFactory,
@@ -19,30 +20,35 @@ class TopConvertingPathsQueryService
     ) {
     }
 
-    public function fetch(Project $project, Carbon $start, Carbon $end, ?Segment $segment = null): array
+    /**
+     * @param  string|null  $sourceChannel  "source|medium", as the journey flow's source options
+     * @param  int|null  $limit  rows to return (default bigquery.converting_paths_row_limit)
+     */
+    public function fetch(Project $project, Carbon $start, Carbon $end, ?Segment $segment = null, ?string $sourceChannel = null, ?int $limit = null): array
     {
         if (! $project->goal_path || ! $project->goal_event_type) {
             throw new RuntimeException('Set a conversion goal for this project before viewing converting paths.');
         }
 
+        $sourceChannel = $sourceChannel !== null && $sourceChannel !== '' ? $sourceChannel : null;
+        $limit = max(1, min(100, $limit ?? (int) config('bigquery.converting_paths_row_limit', 25)));
         $ttl = config('bigquery.converting_paths_cache_ttl', config('bigquery.country_sessions_cache_ttl', 3600));
+        $run = fn () => $this->build($project, $start, $end, $segment, $sourceChannel, $limit);
 
         if ($ttl <= 0) {
-            return $this->fetchFromBigQuery($project, $start, $end, $segment);
+            return $run();
         }
 
-        $cacheKey = $this->cacheKey($project, $start, $end, $segment);
-
-        return Cache::remember($cacheKey, $ttl, fn () => $this->fetchFromBigQuery($project, $start, $end, $segment));
+        return Cache::remember($this->cacheKey($project, $start, $end, $segment, $sourceChannel, $limit), $ttl, $run);
     }
 
-    private function cacheKey(Project $project, Carbon $start, Carbon $end, ?Segment $segment): string
+    private function cacheKey(Project $project, Carbon $start, Carbon $end, ?Segment $segment, ?string $sourceChannel, int $limit): string
     {
         $project->loadMissing('bigQueryConnection');
         $connectionStamp = $project->bigQueryConnection?->updated_at?->timestamp ?? 0;
 
         return sprintf(
-            'converting_paths:%d:%s:%s:%s:%s:%d:%d:%d',
+            'converting_paths:v2:%d:%s:%s:%s:%s:%d:%d:%d:%s:%d',
             $project->id,
             $start->toDateString(),
             $end->toDateString(),
@@ -50,11 +56,39 @@ class TopConvertingPathsQueryService
             $project->goal_event_type,
             $connectionStamp,
             $segment?->id ?? 0,
-            $segment?->updated_at?->timestamp ?? 0
+            $segment?->updated_at?->timestamp ?? 0,
+            $sourceChannel ?? 'all',
+            $limit
         );
     }
 
-    private function fetchFromBigQuery(Project $project, Carbon $start, Carbon $end, ?Segment $segment = null): array
+    /**
+     * Current period, plus the previous period of the same length to work out
+     * each path's change vs prior.
+     */
+    private function build(Project $project, Carbon $start, Carbon $end, ?Segment $segment, ?string $sourceChannel, int $limit): array
+    {
+        $current = $this->runPaths($project, $start, $end, $segment, $sourceChannel, $limit);
+        [$priorStart, $priorEnd] = DashboardSummaryQueryService::priorPeriod($start, $end);
+        $prior = $this->runPaths($project, $priorStart, $priorEnd, $segment, $sourceChannel, self::PRIOR_ROW_LIMIT);
+
+        $priorBySignature = [];
+        foreach ($prior['rows'] as $row) {
+            $priorBySignature[$this->signature($row)] = (int) $row['conversions'];
+        }
+
+        return $this->formatResponse($project, $start, $end, $current['rows'], $current['total'], $priorBySignature);
+    }
+
+    private function signature(array $row): string
+    {
+        return implode("\x1f", [(string) $row['source'], (string) $row['medium'], ...array_map('strval', $row['pages'])]);
+    }
+
+    /**
+     * @return array{rows: array<int, array{source: string, medium: string, pages: array<int, string>, conversions: int}>, total: int}
+     */
+    private function runPaths(Project $project, Carbon $start, Carbon $end, ?Segment $segment, ?string $sourceChannel, int $limit): array
     {
         $connection = $this->clientFactory->connectionFor($project);
         $client = $this->clientFactory->forProject($project);
@@ -71,6 +105,7 @@ class TopConvertingPathsQueryService
             $eventsTable
         );
 
+        [$filterSource, $filterMedium] = $sourceChannel !== null ? array_pad(explode('|', $sourceChannel, 2), 2, '') : ['', ''];
         $segmentConditions = $segment?->conditions;
         $segmentFilter = $this->segmentFilter->sessionPredicate(
             $segmentConditions,
@@ -173,7 +208,8 @@ SELECT
   source,
   medium,
   ANY_VALUE(pages) AS pages,
-  COUNT(*) AS conversions
+  COUNT(*) AS conversions,
+  SUM(COUNT(*)) OVER () AS total_conversions
 FROM (
   SELECT
     ss.source,
@@ -182,6 +218,7 @@ FROM (
     ARRAY_TO_STRING(IFNULL(p.pages, ARRAY<STRING>[]), CODE_POINTS_TO_STRING([31])) AS page_sig
   FROM session_source ss
   LEFT JOIN paths p ON p.session_key = ss.session_key
+  WHERE NOT @source_filter OR (ss.source = @filter_source AND ss.medium = @filter_medium)
 )
 GROUP BY source, medium, page_sig
 ORDER BY conversions DESC
@@ -195,7 +232,10 @@ SQL;
             'goal_path' => $project->goal_path,
             'goal_is_event' => $goalIsEvent,
             'max_steps' => $maxSteps,
-            'row_limit' => self::ROW_LIMIT,
+            'row_limit' => $limit,
+            'source_filter' => $sourceChannel !== null,
+            'filter_source' => $filterSource,
+            'filter_medium' => $filterMedium,
             ...$this->segmentFilter->params($segmentConditions),
         ];
 
@@ -210,7 +250,19 @@ SQL;
             );
         }
 
-        return $this->formatResponse($project, $start, $end, $results);
+        $rows = [];
+        $total = 0;
+        foreach ($results as $row) {
+            $rows[] = [
+                'source' => (string) ($row['source'] ?? ''),
+                'medium' => (string) ($row['medium'] ?? ''),
+                'pages' => array_map('strval', $row['pages'] ?? []),
+                'conversions' => (int) ($row['conversions'] ?? 0),
+            ];
+            $total = (int) ($row['total_conversions'] ?? $total);
+        }
+
+        return ['rows' => $rows, 'total' => $total];
     }
 
     private function convertedSessionsSubquery(string $tableFqn): string
@@ -242,11 +294,17 @@ SQL;
 SQL;
     }
 
+    /**
+     * @param  array<int, array{source: string, medium: string, pages: array<int, string>, conversions: int}>  $results
+     * @param  array<string, int>  $priorBySignature
+     */
     private function formatResponse(
         Project $project,
         Carbon $start,
         Carbon $end,
-        iterable $results
+        array $results,
+        int $totalConversions,
+        array $priorBySignature
     ): array {
         $rows = [];
         $rank = 1;
@@ -254,6 +312,8 @@ SQL;
         foreach ($results as $row) {
             $source = (string) ($row['source'] ?? '');
             $medium = (string) ($row['medium'] ?? '');
+            $conversions = (int) $row['conversions'];
+            $prior = $priorBySignature[$this->signature($row)] ?? null;
 
             $nodes = [[
                 'type' => 'entry',
@@ -275,7 +335,10 @@ SQL;
 
             $rows[] = [
                 'rank' => $rank,
-                'conversions' => (int) ($row['conversions'] ?? 0),
+                'conversions' => $conversions,
+                // Share of all converting sessions in the period, as a percentage.
+                'share' => $totalConversions > 0 ? round($conversions / $totalConversions * 100, 1) : null,
+                'conversionChangePercent' => $prior !== null && $prior > 0 ? round(($conversions - $prior) / $prior * 100, 1) : null,
                 'nodes' => $nodes,
             ];
 
@@ -292,6 +355,7 @@ SQL;
                 'start' => $start->toDateString(),
                 'end' => $end->toDateString(),
             ],
+            'totalConversions' => $totalConversions,
             'rows' => $rows,
         ];
     }

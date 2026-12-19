@@ -29,7 +29,11 @@ class ConvertingPathsReportHandler implements ReportHandler
         $dateRange = ChartDateRange::fromArray($payload);
         $segment = $this->resolveSegment($project, $payload['segmentId'] ?? null);
 
-        return $this->convertingPaths->fetch($project, $dateRange['start'], $dateRange['end'], $segment);
+        $sourceChannel = $payload['sourceChannel'] ?? null;
+        $sourceChannel = is_string($sourceChannel) && $sourceChannel !== '' ? $sourceChannel : null;
+        $limit = isset($payload['limit']) && is_numeric($payload['limit']) ? (int) $payload['limit'] : null;
+
+        return $this->convertingPaths->fetch($project, $dateRange['start'], $dateRange['end'], $segment, $sourceChannel, $limit);
     }
 
     private function resolveSegment(Project $project, mixed $segmentId): ?Segment
