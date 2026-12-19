@@ -15,6 +15,7 @@ use App\Http\Controllers\ProjectAutomationController;
 use App\Http\Controllers\ProjectController;
 use App\Http\Controllers\ReportGeneratorController;
 use App\Http\Controllers\SegmentController;
+use App\Http\Controllers\SegmentInsightsController;
 use App\Http\Controllers\SetupController;
 use App\Http\Controllers\SystemStatusController;
 use Illuminate\Support\Facades\Route;
@@ -84,6 +85,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/projects/{project}', [ProjectController::class, 'destroy']);
 
     Route::get('/segments', [SegmentController::class, 'index']);
+    Route::get('/segments/values', [SegmentInsightsController::class, 'values']);
+    Route::post('/segments/estimate', [SegmentInsightsController::class, 'estimate']);
     Route::post('/segments', [SegmentController::class, 'store']);
     Route::put('/segments/{segment}', [SegmentController::class, 'update']);
     Route::delete('/segments/{segment}', [SegmentController::class, 'destroy']);

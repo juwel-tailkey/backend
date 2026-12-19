@@ -91,6 +91,24 @@ class SegmentService
         ];
     }
 
+    /**
+     * Validates and normalises conditions with the same rules used when a
+     * segment is saved, for callers that only need the conditions (e.g. the
+     * audience estimate). Throws RuntimeException on an invalid condition.
+     *
+     * @param  array<int, array{attribute: string, operator: string, value: mixed}>  $conditions
+     * @return array<int, array{attribute: string, operator: string, value: mixed}>
+     */
+    public function normalizeConditions(array $conditions): array
+    {
+        return array_map(fn (array $condition) => $this->normalizeCondition($condition), array_values($conditions));
+    }
+
+    public function supportedAttributes(): array
+    {
+        return array_keys(self::ATTRIBUTES);
+    }
+
     private function normalizeCondition(array $condition): array
     {
         $attribute = $condition['attribute'];
