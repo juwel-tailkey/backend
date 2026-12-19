@@ -17,6 +17,11 @@ return [
     'entry_points_cache_ttl' => (int) env('BQ_ENTRY_POINTS_CACHE_TTL', env('BQ_COUNTRY_SESSIONS_CACHE_TTL', 3600)),
     'exit_points_cache_ttl' => (int) env('BQ_EXIT_POINTS_CACHE_TTL', env('BQ_COUNTRY_SESSIONS_CACHE_TTL', 3600)),
     'source_traffic_cache_ttl' => (int) env('BQ_SOURCE_TRAFFIC_CACHE_TTL', env('BQ_COUNTRY_SESSIONS_CACHE_TTL', 3600)),
+    // Segment inputs: values for the Country / City dropdowns and the audience estimate.
+    'segment_values_lookback_days' => (int) env('BQ_SEGMENT_VALUES_LOOKBACK_DAYS', 90),
+    'segment_values_cache_ttl' => (int) env('BQ_SEGMENT_VALUES_CACHE_TTL', env('BQ_COUNTRY_SESSIONS_CACHE_TTL', 3600)),
+    'segment_estimate_lookback_days' => (int) env('BQ_SEGMENT_ESTIMATE_LOOKBACK_DAYS', 30),
+    'segment_estimate_cache_ttl' => (int) env('BQ_SEGMENT_ESTIMATE_CACHE_TTL', env('BQ_COUNTRY_SESSIONS_CACHE_TTL', 3600)),
     'page_impact_cache_ttl' => (int) env('BQ_PAGE_IMPACT_CACHE_TTL', env('BQ_COUNTRY_SESSIONS_CACHE_TTL', 3600)),
     'page_impact_max_pages' => (int) env('BQ_PAGE_IMPACT_MAX_PAGES', 75),
     'converting_paths_cache_ttl' => (int) env('BQ_CONVERTING_PATHS_CACHE_TTL', env('BQ_COUNTRY_SESSIONS_CACHE_TTL', 3600)),
