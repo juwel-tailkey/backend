@@ -48,7 +48,7 @@ class PageImpactQueryService
         $connectionStamp = $project->bigQueryConnection?->updated_at?->timestamp ?? 0;
 
         return sprintf(
-            'page_impact:%d:%s:%s:%s:%s:%d:%d:%d',
+            'page_impact:v2:%d:%s:%s:%s:%s:%d:%d:%d',
             $project->id,
             $start->toDateString(),
             $end->toDateString(),
@@ -295,7 +295,10 @@ SQL;
                 'attributionValue' => round((float) $metrics['attributionValue'], 3),
                 'impact' => $this->impactBand($removalEffect),
                 'uniqueViews' => (int) ($views[$page] ?? 0),
+                // Sessions in the period that viewed the page (the dashboard's "Goal-bound sessions").
+                'goalBoundSessions' => (int) ($views[$page] ?? 0),
                 'impactChangePercent' => $impactChangePercent,
+                'impactChange' => $priorRemoval !== null ? round($removalEffect - (float) $priorRemoval, 3) : null,
             ];
 
             $rank++;
@@ -315,6 +318,7 @@ SQL;
                 'start' => $priorStart->toDateString(),
                 'end' => $priorEnd->toDateString(),
             ],
+            'totalPages' => count($currentAttribution),
             'rows' => $rows,
         ];
     }

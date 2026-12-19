@@ -16,7 +16,8 @@ class BlockFlowQueryService
 
     private const SYNTHETIC = ['__start__', '__conversion__', '__null__', '__other__'];
 
-    private const MAX_CARDS_PER_COLUMN = 8;
+    /** Pages per step the dashboard shows before a step is expanded. */
+    private const VISIBLE_PER_STEP = 3;
 
     public function __construct(
         private readonly BigQueryClientFactory $clientFactory,
@@ -50,7 +51,7 @@ class BlockFlowQueryService
         $connectionStamp = $project->bigQueryConnection?->updated_at?->timestamp ?? 0;
 
         return sprintf(
-            'block_flow:v2:%d:%s:%s:%s:%s:%d:%d:%d:%s',
+            'block_flow:v3:%d:%s:%s:%s:%s:%d:%d:%d:%s',
             $project->id,
             $start->toDateString(),
             $end->toDateString(),
@@ -95,6 +96,11 @@ SELECT from_state, to_state, cnt FROM transitions
 UNION ALL
 SELECT page_path AS from_state, '__views__' AS to_state, COUNT(*) AS cnt
 FROM page_sessions
+WHERE page_path IN (SELECT page_path FROM top_pages)
+GROUP BY page_path
+UNION ALL
+SELECT page_path AS from_state, '__users__' AS to_state, COUNT(DISTINCT user_pseudo_id) AS cnt
+FROM pv
 WHERE page_path IN (SELECT page_path FROM top_pages)
 GROUP BY page_path
 SQL;
@@ -277,8 +283,12 @@ SQL;
 
         $transitions = [];
         $views = [];
+        $users = [];
         $entrySet = [];
         $forward = [];
+        $exits = [];
+        $sessionsTotal = 0;
+        $converted = 0;
 
         foreach ($results as $row) {
             $from = (string) ($row['from_state'] ?? '');
@@ -290,8 +300,23 @@ SQL;
 
                 continue;
             }
+            if ($to === '__users__') {
+                $users[$from] = $count;
+
+                continue;
+            }
 
             $transitions[] = ['from' => $from, 'to' => $to, 'count' => $count];
+
+            if ($from === self::START) {
+                $sessionsTotal += $count;
+            }
+            if ($to === '__conversion__') {
+                $converted += $count;
+            }
+            if ($to === '__null__' && ! in_array($from, self::SYNTHETIC, true)) {
+                $exits[$from] = ($exits[$from] ?? 0) + $count;
+            }
 
             if ($from === self::START && ! in_array($to, self::SYNTHETIC, true)) {
                 $entrySet[$to] = true;
@@ -310,11 +335,11 @@ SQL;
         }
 
         $columns = $this->assignColumns($pages, $entrySet, $forward);
-        [$nodes, $nodeIdByPage] = $this->buildNodes($pages, $columns, $views, $attribution, $forward);
+        [$nodes, $nodeIdByPage, $steps] = $this->buildNodes($pages, $columns, $views, $users, $exits, $attribution, $forward);
         $edges = $this->buildEdges($nodes, $nodeIdByPage, $columns, $forward, $views, $attribution);
 
         return [
-            'title' => 'Block View',
+            'title' => 'Journey flow',
             'goal' => [
                 'path' => $project->goal_path,
                 'type' => $project->goal_event_type,
@@ -323,7 +348,12 @@ SQL;
                 'start' => $start->toDateString(),
                 'end' => $end->toDateString(),
             ],
+            'goalConversionRate' => $sessionsTotal > 0 ? round($converted / $sessionsTotal, 6) : 0.0,
+            'nodeMetric' => 'goal_bound_sessions',
+            'maxVisiblePagesPerStep' => self::VISIBLE_PER_STEP,
+            'totalSteps' => count($steps),
             'sources' => $sources,
+            'steps' => $steps,
             'nodes' => array_values($nodes),
             'edges' => $edges,
         ];
@@ -434,15 +464,23 @@ SQL;
     }
 
     /**
+     * Nodes in the shape the dashboard reads (one per page, page level: no
+     * content blocks in this version), plus per-step counts. Each step returns
+     * up to block_flow_pages_per_step pages so the dashboard can expand a step
+     * beyond its first VISIBLE_PER_STEP; pages past that are counted as grouped.
+     *
      * @param  array<int, string>  $pages
      * @param  array<string, int>  $columns
      * @param  array<string, int>  $views
+     * @param  array<string, int>  $users
+     * @param  array<string, int>  $exits
      * @param  array<string, array{removalEffect: float, attributionValue: float}>  $attribution
      * @param  array<string, array<string, int>>  $forward
-     * @return array{0: array<string, array<string, mixed>>, 1: array<string, string>}
+     * @return array{0: array<string, array<string, mixed>>, 1: array<string, string>, 2: array<int, array<string, int>>}
      */
-    private function buildNodes(array $pages, array $columns, array $views, array $attribution, array $forward): array
+    private function buildNodes(array $pages, array $columns, array $views, array $users, array $exits, array $attribution, array $forward): array
     {
+        $perStep = max(self::VISIBLE_PER_STEP, (int) config('bigquery.block_flow_pages_per_step', 10));
         $byColumn = [];
         foreach ($pages as $page) {
             $byColumn[$columns[$page]][] = $page;
@@ -450,26 +488,40 @@ SQL;
 
         $nodes = [];
         $nodeIdByPage = [];
+        $steps = [];
         $index = 0;
 
         ksort($byColumn);
 
         foreach ($byColumn as $column => $columnPages) {
             usort($columnPages, static fn ($a, $b) => ($views[$b] ?? 0) <=> ($views[$a] ?? 0));
-            $columnPages = array_slice($columnPages, 0, self::MAX_CARDS_PER_COLUMN);
+            $returned = array_slice($columnPages, 0, $perStep);
 
-            foreach ($columnPages as $order => $page) {
+            $steps[] = [
+                'step' => (int) $column + 1,
+                'totalPages' => count($columnPages),
+                'visiblePages' => min(self::VISIBLE_PER_STEP, count($returned)),
+                'groupedPages' => max(0, count($columnPages) - count($returned)),
+                'totalSessions' => array_sum(array_map(static fn ($page) => (int) ($views[$page] ?? 0), $columnPages)),
+            ];
+
+            foreach ($returned as $order => $page) {
                 $id = 'n'.$index;
                 $nodeIdByPage[$page] = $id;
-                $uniqueViews = (int) ($views[$page] ?? 0);
+                $sessions = (int) ($views[$page] ?? 0);
                 $onward = array_sum($forward[$page] ?? []);
-                $ctr = $uniqueViews > 0 ? min(1.0, $onward / $uniqueViews) : 0.0;
+                $ctr = $sessions > 0 ? min(1.0, $onward / $sessions) : 0.0;
                 $nodes[$page] = [
                     'id' => $id,
                     'page' => $page,
+                    'contentBlock' => null,
+                    'step' => (int) $column + 1,
                     'column' => (int) $column,
                     'order' => $order,
-                    'uniqueViews' => $uniqueViews,
+                    'sessions' => $sessions,
+                    'uniqueViews' => $sessions,
+                    'users' => (int) ($users[$page] ?? 0),
+                    'dropOffs' => (int) ($exits[$page] ?? 0),
                     'ctr' => round($ctr, 4),
                     'impact' => round((float) ($attribution[$page]['removalEffect'] ?? 0), 3),
                     'attributionValue' => round((float) ($attribution[$page]['attributionValue'] ?? 0), 3),
@@ -478,7 +530,7 @@ SQL;
             }
         }
 
-        return [$nodes, $nodeIdByPage];
+        return [$nodes, $nodeIdByPage, $steps];
     }
 
     /**
@@ -501,6 +553,7 @@ SQL;
         $maxActions = max(1, (int) config('bigquery.block_flow_max_actions', 4));
         $edges = [];
         $edgeIndex = 0;
+        $incoming = [];
 
         foreach ($forward as $from => $targets) {
             if (! isset($nodes[$from])) {
@@ -518,6 +571,7 @@ SQL;
                 $ctr = $sessions > 0 ? min(1.0, $count / $sessions) : 0.0;
                 $candidates[] = [
                     'to' => $to,
+                    'count' => $count,
                     'ctr' => $ctr,
                     'impact' => round((float) ($attribution[$to]['removalEffect'] ?? 0), 3),
                 ];
@@ -532,11 +586,44 @@ SQL;
                     'fromNodeId' => $nodeIdByPage[$from],
                     'toNodeId' => $nodeIdByPage[$candidate['to']],
                     'label' => (string) $candidate['to'],
+                    'sessions' => (int) $candidate['count'],
                     'ctr' => round($candidate['ctr'], 4),
                     'impact' => $candidate['impact'],
                 ];
+                $incoming[$candidate['to']] = true;
                 $edgeIndex++;
             }
+        }
+
+        // Every page past step 1 keeps at least its strongest incoming link, so a
+        // page revealed by expanding a step is never drawn unconnected.
+        foreach ($nodes as $to => $node) {
+            if (isset($incoming[$to]) || ($columns[$to] ?? 0) === 0) {
+                continue;
+            }
+            $best = null;
+            foreach ($forward as $from => $targets) {
+                if (! isset($nodes[$from], $targets[$to]) || $columns[$to] <= $columns[$from]) {
+                    continue;
+                }
+                if ($best === null || $targets[$to] > $best['count']) {
+                    $best = ['from' => $from, 'count' => $targets[$to]];
+                }
+            }
+            if ($best === null) {
+                continue;
+            }
+            $sessions = (int) ($views[$best['from']] ?? 0);
+            $edges[] = [
+                'id' => 'e'.$edgeIndex,
+                'fromNodeId' => $nodeIdByPage[$best['from']],
+                'toNodeId' => $nodeIdByPage[$to],
+                'label' => (string) $to,
+                'sessions' => (int) $best['count'],
+                'ctr' => round($sessions > 0 ? min(1.0, $best['count'] / $sessions) : 0.0, 4),
+                'impact' => round((float) ($attribution[$to]['removalEffect'] ?? 0), 3),
+            ];
+            $edgeIndex++;
         }
 
         return $edges;
@@ -545,7 +632,7 @@ SQL;
     private function emptyResponse(Project $project, Carbon $start, Carbon $end, array $sources = []): array
     {
         return [
-            'title' => 'Block View',
+            'title' => 'Journey flow',
             'goal' => [
                 'path' => $project->goal_path,
                 'type' => $project->goal_event_type,
@@ -554,7 +641,12 @@ SQL;
                 'start' => $start->toDateString(),
                 'end' => $end->toDateString(),
             ],
+            'goalConversionRate' => 0.0,
+            'nodeMetric' => 'goal_bound_sessions',
+            'maxVisiblePagesPerStep' => self::VISIBLE_PER_STEP,
+            'totalSteps' => 0,
             'sources' => $sources,
+            'steps' => [],
             'nodes' => [],
             'edges' => [],
         ];
