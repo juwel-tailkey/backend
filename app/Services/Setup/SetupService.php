@@ -219,6 +219,10 @@ class SetupService
             'setup_step' => self::STEP_DATA_SOURCE,
         ]);
 
+        if ($organization->projects()->count() === 1) {
+            $this->activeProjectService->activate($user, $project->id);
+        }
+
         return $this->getStateForUser($user);
     }
 
