@@ -9,15 +9,15 @@ use Google\Cloud\BigQuery\BigQueryClient;
 use Google\Cloud\Core\Exception\ServiceException;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
 class BigQueryDatasetService
 {
-    public function __construct(private readonly ActiveProjectService $activeProject)
-    {
+    public function __construct(
+        private readonly ActiveProjectService $activeProject,
+        private readonly BigQueryClientFactory $clientFactory
+    ) {
     }
 
     /**
@@ -41,19 +41,11 @@ class BigQueryDatasetService
         $project = $this->projectForStoredKey($user, isset($validated['project_id']) ? (int) $validated['project_id'] : null);
         $connection = $project->bigQueryConnection;
 
-        if (! $connection?->service_account_path || ! $connection->gcp_project_id) {
+        if (! $connection?->gcp_project_id || (! filled($connection->service_account_json) && ! $connection->service_account_path)) {
             throw new RuntimeException('Upload a service account JSON key to load datasets.');
         }
 
-        if (! Storage::disk('local')->exists($connection->service_account_path)) {
-            throw new RuntimeException('Service account JSON file could not be found on the server.');
-        }
-
-        return $this->listDatasets(
-            $connection->gcp_project_id,
-            Storage::disk('local')->path($connection->service_account_path),
-            $connection->location
-        );
+        return $this->listDatasets($this->clientFactory->clientOptions($connection));
     }
 
     /**
@@ -63,33 +55,32 @@ class BigQueryDatasetService
     {
         $contents = file_get_contents($file->getRealPath());
         $parsed = is_string($contents) ? json_decode($contents, true) : null;
+
+        if (! is_array($parsed)) {
+            throw new RuntimeException('The service account file is not valid JSON.');
+        }
+
         $projectId = trim((string) ($gcpProjectId ?: ($parsed['project_id'] ?? '')));
 
         if ($projectId === '') {
             throw new RuntimeException('The service account JSON does not include a project_id.');
         }
 
-        $temporaryPath = 'bigquery/tmp/'.Str::uuid().'.json';
-        Storage::disk('local')->put($temporaryPath, $contents ?: '');
-
-        try {
-            return $this->listDatasets($projectId, Storage::disk('local')->path($temporaryPath), null);
-        } finally {
-            Storage::disk('local')->delete($temporaryPath);
-        }
+        return $this->listDatasets([
+            'projectId' => $projectId,
+            'keyFile' => $parsed,
+            'location' => 'US',
+        ]);
     }
 
     /**
+     * @param  array{projectId: string, location?: string, keyFile?: array<string, mixed>, keyFilePath?: string}  $clientOptions
      * @return list<array{id: string, location: string|null}>
      */
-    private function listDatasets(string $projectId, string $keyPath, ?string $location): array
+    private function listDatasets(array $clientOptions): array
     {
         try {
-            $client = new BigQueryClient([
-                'projectId' => $projectId,
-                'keyFilePath' => $keyPath,
-                'location' => $location ?: 'US',
-            ]);
+            $client = new BigQueryClient($clientOptions);
 
             $datasets = [];
             foreach ($client->datasets() as $dataset) {

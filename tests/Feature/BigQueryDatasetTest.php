@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Models\BigQueryConnection;
 use App\Models\Organization;
 use App\Models\User;
 use App\Services\BigQuery\BigQueryDatasetService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -96,5 +98,52 @@ class BigQueryDatasetTest extends TestCase
         Sanctum::actingAs($user->fresh());
 
         $this->postJson('/api/bigquery/datasets')->assertStatus(402);
+    }
+
+    public function test_connecting_stores_the_service_account_json_on_the_connection(): void
+    {
+        $user = User::query()->create([
+            'first_name' => 'New',
+            'last_name' => 'User',
+            'email' => 'datasets.'.Str::uuid().'@example.com',
+            'password' => 'password',
+        ]);
+        app(\App\Services\Billing\TrialService::class)->startForUser($user);
+
+        $organization = Organization::query()->create([
+            'user_id' => $user->id,
+            'name' => 'New',
+            'industry' => 'SaaS',
+        ]);
+        $organization->projects()->create([
+            'name' => 'First',
+            'timezone' => 'UTC',
+            'setup_step' => 2,
+            'setup_completed' => false,
+        ]);
+
+        $payload = json_encode([
+            'type' => 'service_account',
+            'project_id' => 'demo-gcp',
+            'client_email' => 'sa@demo.iam.gserviceaccount.com',
+        ], JSON_THROW_ON_ERROR);
+
+        Sanctum::actingAs($user->fresh());
+
+        $this->post('/api/setup/connect', [
+            'gcp_project_id' => 'demo-gcp',
+            'dataset_id' => 'analytics_1',
+            'location' => 'US',
+            'service_account' => UploadedFile::fake()->createWithContent('service-account.json', $payload),
+        ])->assertOk();
+
+        $connection = BigQueryConnection::query()->first();
+        $this->assertNotNull($connection);
+        $this->assertSame('service-account.json', $connection->service_account_filename);
+        $this->assertTrue($connection->is_connected);
+
+        $stored = $connection->service_account_json;
+        $this->assertIsArray($stored);
+        $this->assertSame('demo-gcp', $stored['project_id']);
     }
 }

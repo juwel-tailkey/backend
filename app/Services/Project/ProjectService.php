@@ -77,7 +77,8 @@ class ProjectService
         $project = $this->findProjectModel($user, $id);
         $project->update(['name' => $validated['name']]);
 
-        $hasExistingFile = (bool) $project->bigQueryConnection?->service_account_path;
+        $connection = $project->bigQueryConnection;
+        $hasExistingFile = filled($connection?->service_account_json) || filled($connection?->service_account_path);
         $this->connectionService->upsertFromRequest($project, $request, ! $hasExistingFile);
         $project->load('bigQueryConnection');
 

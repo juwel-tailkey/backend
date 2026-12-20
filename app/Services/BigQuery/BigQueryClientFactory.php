@@ -23,13 +23,7 @@ class BigQueryClientFactory
             throw new RuntimeException('BigQuery dataset ID is required for this project.');
         }
 
-        $keyPath = $this->resolveKeyPath($connection);
-
-        return new BigQueryClient([
-            'projectId' => $connection->gcp_project_id,
-            'keyFilePath' => $keyPath,
-            'location' => $connection->location ?: 'US',
-        ]);
+        return new BigQueryClient($this->clientOptions($connection));
     }
 
     public function connectionFor(Project $project): BigQueryConnection
@@ -48,10 +42,56 @@ class BigQueryClientFactory
         return $connection;
     }
 
+    /**
+     * @return array{projectId: string, location: string, keyFile?: array<string, mixed>, keyFilePath?: string}
+     */
+    public function clientOptions(BigQueryConnection $connection): array
+    {
+        $options = [
+            'projectId' => $connection->gcp_project_id,
+            'location' => $connection->location ?: 'US',
+        ];
+
+        $keyFile = $this->decodeStoredKey($connection);
+        if ($keyFile) {
+            $options['keyFile'] = $keyFile;
+
+            return $options;
+        }
+
+        $options['keyFilePath'] = $this->resolveKeyPath($connection);
+
+        return $options;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function decodeStoredKey(BigQueryConnection $connection): ?array
+    {
+        $stored = $connection->service_account_json;
+
+        if (is_array($stored) && $stored !== []) {
+            return $stored;
+        }
+
+        if (! is_string($stored) || ! filled($stored)) {
+            return null;
+        }
+
+        $decoded = json_decode($stored, true);
+
+        if (! is_array($decoded)) {
+            throw new RuntimeException('Service account JSON is invalid.');
+        }
+
+        return $decoded;
+    }
+
     private function resolveKeyPath(BigQueryConnection $connection): string
     {
         if (! $connection->service_account_path) {
-            throw new RuntimeException('Service account JSON file is missing for this project.');
+            throw new RuntimeException('Service account JSON is missing for this project.');
         }
 
         if (! Storage::disk('local')->exists($connection->service_account_path)) {
