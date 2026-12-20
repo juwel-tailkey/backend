@@ -78,6 +78,8 @@ class DashboardSummaryController extends Controller
         }
 
         try {
+            // The custom-model schema forbids extra fields. sourceChannel is a
+            // BigQuery-only filter and must not be forwarded, even as null.
             $response = Http::asJson()
                 ->timeout(30)
                 ->post($url, [
@@ -87,7 +89,6 @@ class DashboardSummaryController extends Controller
                     'end' => $data['end'],
                     'compareTo' => 'previous_period',
                     'segmentId' => $segment?->id,
-                    'sourceChannel' => $data['sourceChannel'] ?? null,
                 ]);
         } catch (\Throwable) {
             return response()->json(['error' => 'Unable to reach the dashboard summary service.'], 502);
