@@ -22,6 +22,11 @@ class BillingController extends Controller
         return response()->json($this->billing->status($request->user()));
     }
 
+    public function startTrial(Request $request): JsonResponse
+    {
+        return response()->json($this->billing->startTrial($request->user()));
+    }
+
     public function show(Request $request): JsonResponse
     {
         try {

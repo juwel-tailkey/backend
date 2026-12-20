@@ -5,14 +5,32 @@ namespace App\Services\Billing;
 use App\Models\BillingAccount;
 use App\Models\BillingPrice;
 use App\Models\User;
+use App\Services\Settings\AppSettingsService;
 use Laravel\Cashier\Subscription;
 use Stripe\Exception\ApiErrorException;
 
 class BillingService
 {
+    public function __construct(
+        private readonly TrialService $trial,
+        private readonly AppSettingsService $settings
+    ) {
+    }
+
     public function accountFor(User $user): BillingAccount
     {
         return $user->billingAccount()->firstOrCreate([]);
+    }
+
+    /**
+     * Start the free trial for a user who has not been billed yet. Used by the
+     * first setup step, before any project exists.
+     */
+    public function startTrial(User $user): array
+    {
+        $this->trial->startForUser($user);
+
+        return $this->status($user->fresh());
     }
 
     public function allows(?BillingAccount $account): bool
@@ -215,6 +233,7 @@ class BillingService
         return [
             'access' => $this->allows($account),
             'status' => $this->statusName($account, $subscription),
+            'trialDays' => $this->settings->trialDays(),
             'trialEndsAt' => $trialEnd?->toIso8601String(),
             'daysLeft' => $this->daysLeft($trialEnd),
             'planName' => $price?->product?->name,

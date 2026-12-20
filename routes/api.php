@@ -48,6 +48,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/projects/{project}', [ProjectController::class, 'show']);
 
     Route::get('/billing/status', [BillingController::class, 'status']);
+    Route::post('/billing/trial', [BillingController::class, 'startTrial']);
     Route::get('/billing', [BillingController::class, 'show']);
     Route::post('/billing/setup-intent', [BillingController::class, 'setupIntent']);
     Route::post('/billing/payment-method', [BillingController::class, 'updatePaymentMethod']);
@@ -57,8 +58,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/billing/subscription/resume', [BillingController::class, 'resume']);
     Route::get('/billing/invoices/{invoice}/download', [BillingController::class, 'downloadInvoice']);
 
-    Route::middleware('billing.setup')->group(function () {
-        Route::get('/setup', [SetupController::class, 'show']);
+    // Setup state is always readable so the first (billing) step can render
+    // before a trial or subscription exists.
+    Route::get('/setup', [SetupController::class, 'show']);
+
+    Route::middleware('billing.access')->group(function () {
+        // Creating the project and connecting data require an active trial or
+        // subscription (setup step 2 onward).
         Route::put('/setup/project', [SetupController::class, 'updateProject']);
         Route::post('/setup/connect', [SetupController::class, 'connect']);
         Route::post('/bigquery/datasets', [BigQueryDatasetController::class, 'index']);
@@ -66,9 +72,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/setup/goal', [SetupController::class, 'updateGoal']);
         Route::post('/setup/complete', [SetupController::class, 'complete']);
         Route::post('/setup/users', [SetupController::class, 'addUser']);
-    });
 
-    Route::middleware('billing.access')->group(function () {
     Route::get('/attribution/source-traffic', [AttributionController::class, 'sourceTraffic']);
     Route::get('/attribution/entry-points', [AttributionController::class, 'entryPoints']);
     Route::get('/attribution/exit-points', [AttributionController::class, 'exitPoints']);

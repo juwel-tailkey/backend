@@ -72,7 +72,7 @@ class BillingAccessTest extends TestCase
         $this->assertNull($withoutProject->fresh()->billingAccount);
     }
 
-    public function test_a_new_user_can_open_setup_before_a_project_exists(): void
+    public function test_a_new_user_sees_the_billing_step_without_an_automatic_trial(): void
     {
         $user = $this->makeUser('New', 'User');
         Sanctum::actingAs($user);
@@ -83,17 +83,35 @@ class BillingAccessTest extends TestCase
             ->assertJsonPath('needsProject', true);
 
         $this->getJson('/api/segments')->assertStatus(402);
-        $this->getJson('/api/setup')->assertOk();
 
-        $this->assertNotNull($user->fresh()->billingAccount?->trial_ends_at);
-        Sanctum::actingAs($user->fresh());
-        $this->getJson('/api/billing/status')
+        // Reading setup state is always allowed and must land on the billing
+        // step without silently starting a trial or creating a project.
+        $this->getJson('/api/setup')
             ->assertOk()
-            ->assertJsonPath('access', true)
-            ->assertJsonPath('needsProject', false);
+            ->assertJsonPath('currentStep', 1);
+
+        $this->assertNull($user->fresh()->billingAccount?->trial_ends_at);
+        $this->assertSame(0, Project::query()->count());
     }
 
-    public function test_expired_trial_locks_product_routes_and_leaves_billing_open(): void
+    public function test_starting_the_trial_unlocks_the_project_step(): void
+    {
+        $user = $this->makeUser('New', 'User');
+        Sanctum::actingAs($user);
+
+        $this->postJson('/api/billing/trial')
+            ->assertOk()
+            ->assertJsonPath('access', true);
+
+        $this->assertNotNull($user->fresh()->billingAccount?->trial_ends_at);
+
+        Sanctum::actingAs($user->fresh());
+        $this->getJson('/api/setup')
+            ->assertOk()
+            ->assertJsonPath('currentStep', 2);
+    }
+
+    public function test_expired_trial_locks_product_routes_but_leaves_setup_readable(): void
     {
         [$user] = $this->makeAccount();
         $user->billingAccount->forceFill(['trial_ends_at' => now()->subDay()])->save();
@@ -101,7 +119,9 @@ class BillingAccessTest extends TestCase
         Sanctum::actingAs($user);
 
         $this->getJson('/api/segments')->assertStatus(402);
-        $this->getJson('/api/setup')->assertStatus(402);
+        // Setup state stays readable, but setup mutations require access.
+        $this->getJson('/api/setup')->assertOk();
+        $this->postJson('/api/setup/connect', [])->assertStatus(402);
         $this->postJson('/api/projects', [])->assertStatus(402);
         $this->getJson('/api/projects')->assertOk();
         $this->getJson('/api/billing/status')

@@ -7,6 +7,7 @@ use App\Models\Project;
 use App\Models\User;
 use App\Services\BigQuery\BigQueryConnectionService;
 use App\Services\BigQuery\BigQueryGoalsQueryService;
+use App\Services\Billing\BillingService;
 use App\Services\Project\ActiveProjectService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -14,21 +15,38 @@ use RuntimeException;
 
 class SetupService
 {
+    // Setup step numbers: 1 = plan & billing, 2 = organisation + project,
+    // 3 = data source (BigQuery) + conversion goal.
+    private const STEP_BILLING = 1;
+
+    private const STEP_PROJECT = 2;
+
+    private const STEP_DATA_SOURCE = 3;
+
     public function __construct(
         private readonly BigQueryGoalsQueryService $goalsQuery,
         private readonly BigQueryConnectionService $connectionService,
-        private readonly ActiveProjectService $activeProjectService
+        private readonly ActiveProjectService $activeProjectService,
+        private readonly BillingService $billing
     ) {
     }
 
     public function getStateForUser(User $user): array
     {
-        $organization = $this->getOrCreateOrganization($user);
-        $project = $this->resolveOrCreateProject($user, $organization);
-        $connection = $project->bigQueryConnection;
+        // Do not create an organisation or project while only reading state.
+        // The project is created when step 2 is saved.
+        $organization = $user->organizations()->first();
+        $project = $organization ? $this->activeProjectService->resolve($user) : null;
+
+        return $this->buildState($user, $organization, $project);
+    }
+
+    private function buildState(User $user, ?Organization $organization, ?Project $project): array
+    {
+        $connection = $project?->bigQueryConnection;
 
         $goal = null;
-        if ($project->goal_external_id) {
+        if ($project && $project->goal_external_id) {
             $goal = [
                 'id' => $project->goal_external_id,
                 'path' => $project->goal_path,
@@ -38,21 +56,23 @@ class SetupService
         }
 
         $isConnected = $connection?->is_connected ?? false;
+        $orgName = $organization?->name ?? '';
+        $orgIndustry = $organization?->industry ?? '';
 
         return [
-            'currentStep' => $project->setup_step,
-            'completed' => $project->setup_completed,
+            'currentStep' => $this->currentStep($user, $project),
+            'completed' => (bool) ($project?->setup_completed ?? false),
             'basics' => [
-                'organization' => $organization->name,
-                'industry' => $organization->industry ?? '',
+                'organization' => $orgName,
+                'industry' => $orgIndustry,
             ],
             'project' => [
-                'projectName' => $project->name,
-                'industry' => $project->industry ?? $organization->industry ?? '',
-                'organization' => $organization->name,
-                'timezone' => $project->timezone,
-                'description' => $project->description ?? '',
-                'goalType' => $project->goal_type ?? '',
+                'projectName' => $project?->name ?? '',
+                'industry' => $project?->industry ?? $orgIndustry,
+                'organization' => $orgName,
+                'timezone' => $project?->timezone ?? 'UTC -4:00 - Tokyo',
+                'description' => $project?->description ?? '',
+                'goalType' => $project?->goal_type ?? '',
             ],
             'users' => [],
             'connection' => [
@@ -69,6 +89,21 @@ class SetupService
             'goal' => $goal,
             'availableGoals' => [],
         ];
+    }
+
+    private function currentStep(User $user, ?Project $project): int
+    {
+        if (! $project) {
+            // No project yet: billing first, then the project step once the
+            // trial or a subscription is active.
+            return $this->billing->allows($user->billingAccount)
+                ? self::STEP_PROJECT
+                : self::STEP_BILLING;
+        }
+
+        // A project only exists after step 2 was saved, so land on the data
+        // source step.
+        return self::STEP_DATA_SOURCE;
     }
 
     public function saveOrganization(User $user, array $basics, ?int $currentStep = null): array
@@ -92,17 +127,26 @@ class SetupService
         $organization = $this->getOrCreateOrganization($user);
         $project = $this->resolveOrCreateProject($user, $organization);
 
+        // Step 2 combines organisation and project, so persist both.
+        $orgUpdates = [];
+        if (! empty($data['organization'])) {
+            $orgUpdates['name'] = $data['organization'];
+        }
+        if (array_key_exists('industry', $data)) {
+            $orgUpdates['industry'] = $data['industry'];
+        }
+        if ($orgUpdates !== []) {
+            $organization->update($orgUpdates);
+            $organization->refresh();
+        }
+
         $project->update([
             'name' => $data['projectName'] ?? $data['name'] ?? $project->name,
             'industry' => $data['industry'] ?? $organization->industry,
             'timezone' => $data['timezone'] ?? $project->timezone,
             'description' => $data['description'] ?? $project->description,
-            'setup_step' => $currentStep !== null ? max($project->setup_step, $currentStep) : $project->setup_step,
+            'setup_step' => max($project->setup_step, self::STEP_DATA_SOURCE),
         ]);
-
-        if (! empty($data['organization'])) {
-            $organization->update(['name' => $data['organization']]);
-        }
 
         return $this->getStateForUser($user);
     }
@@ -119,7 +163,7 @@ class SetupService
             ! $existing?->is_connected
         );
 
-        $project->update(['setup_step' => max($project->setup_step, 4)]);
+        $project->update(['setup_step' => max($project->setup_step, self::STEP_DATA_SOURCE)]);
 
         return $this->getStateForUser($user);
     }
@@ -150,7 +194,7 @@ class SetupService
             'goal_event_type' => $goal['type'] ?? null,
             'goal_occurrences' => $goal['occurrences'] ?? null,
             'goal_type' => $goalTypeLabel,
-            'setup_step' => max($project->setup_step, 4),
+            'setup_step' => max($project->setup_step, self::STEP_DATA_SOURCE),
         ]);
 
         return $this->getStateForUser($user);
@@ -172,7 +216,7 @@ class SetupService
 
         $project->update([
             'setup_completed' => true,
-            'setup_step' => 4,
+            'setup_step' => self::STEP_DATA_SOURCE,
         ]);
 
         return $this->getStateForUser($user);

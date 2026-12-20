@@ -14,7 +14,7 @@ class BigQueryDatasetTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_a_new_user_can_list_datasets_before_billing(): void
+    public function test_a_user_on_trial_can_list_datasets_during_setup(): void
     {
         $user = User::query()->create([
             'first_name' => 'New',
@@ -22,6 +22,10 @@ class BigQueryDatasetTest extends TestCase
             'email' => 'datasets.'.Str::uuid().'@example.com',
             'password' => 'password',
         ]);
+
+        // Dataset listing is part of setup step 3, so it requires an active
+        // trial or subscription.
+        app(\App\Services\Billing\TrialService::class)->startForUser($user);
 
         $this->mock(BigQueryDatasetService::class, function ($mock) {
             $mock->shouldReceive('listForRequest')
@@ -32,7 +36,7 @@ class BigQueryDatasetTest extends TestCase
                 ]);
         });
 
-        Sanctum::actingAs($user);
+        Sanctum::actingAs($user->fresh());
 
         $this->postJson('/api/bigquery/datasets')
             ->assertOk()

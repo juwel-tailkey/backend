@@ -21,15 +21,26 @@ class TrialService
             return;
         }
 
+        $this->startForUser($user);
+    }
+
+    /**
+     * Start a fresh trial for a user who has never been billed and has no
+     * trial yet. Returns the billing account either way.
+     */
+    public function startForUser(User $user): BillingAccount
+    {
         $account = BillingAccount::query()->firstOrCreate(['user_id' => $user->id]);
 
         if ($account->trial_ends_at !== null || $account->subscriptions()->exists()) {
-            return;
+            return $account;
         }
 
         $account->forceFill([
             'trial_ends_at' => now()->addDays($this->settings->trialDays()),
         ])->save();
+
+        return $account;
     }
 
     /**
