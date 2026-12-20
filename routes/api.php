@@ -4,6 +4,7 @@ use App\Http\Controllers\ActiveProjectController;
 use App\Http\Controllers\AdvancedSegmentController;
 use App\Http\Controllers\AttributionController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\BigQueryDatasetController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\CacheController;
 use App\Http\Controllers\DashboardSummaryController;
@@ -60,6 +61,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/setup', [SetupController::class, 'show']);
         Route::put('/setup/project', [SetupController::class, 'updateProject']);
         Route::post('/setup/connect', [SetupController::class, 'connect']);
+        Route::post('/bigquery/datasets', [BigQueryDatasetController::class, 'index']);
         Route::get('/setup/goals', [SetupController::class, 'goals']);
         Route::put('/setup/goal', [SetupController::class, 'updateGoal']);
         Route::post('/setup/complete', [SetupController::class, 'complete']);

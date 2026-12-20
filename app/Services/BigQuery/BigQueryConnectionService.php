@@ -17,7 +17,7 @@ class BigQueryConnectionService
 
         $validated = $request->validate([
             'gcp_project_id' => ['required', 'string', 'max:255'],
-            'dataset_id' => ['nullable', 'string', 'max:255'],
+            'dataset_id' => ['required', 'string', 'max:255'],
             'location' => ['nullable', 'string', 'max:32'],
             'service_account' => [
                 $requireFile ? 'required' : 'nullable',
@@ -49,7 +49,7 @@ class BigQueryConnectionService
             ['project_id' => $project->id],
             [
                 'gcp_project_id' => $validated['gcp_project_id'],
-                'dataset_id' => $validated['dataset_id'] ?? null,
+                'dataset_id' => $validated['dataset_id'],
                 'location' => $validated['location'] ?? 'US',
                 'service_account_path' => $path,
                 'service_account_filename' => $filename,
