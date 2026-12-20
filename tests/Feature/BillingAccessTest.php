@@ -72,6 +72,27 @@ class BillingAccessTest extends TestCase
         $this->assertNull($withoutProject->fresh()->billingAccount);
     }
 
+    public function test_a_new_user_can_open_setup_before_a_project_exists(): void
+    {
+        $user = $this->makeUser('New', 'User');
+        Sanctum::actingAs($user);
+
+        $this->getJson('/api/billing/status')
+            ->assertOk()
+            ->assertJsonPath('access', false)
+            ->assertJsonPath('needsProject', true);
+
+        $this->getJson('/api/segments')->assertStatus(402);
+        $this->getJson('/api/setup')->assertOk();
+
+        $this->assertNotNull($user->fresh()->billingAccount?->trial_ends_at);
+        Sanctum::actingAs($user->fresh());
+        $this->getJson('/api/billing/status')
+            ->assertOk()
+            ->assertJsonPath('access', true)
+            ->assertJsonPath('needsProject', false);
+    }
+
     public function test_expired_trial_locks_product_routes_and_leaves_billing_open(): void
     {
         [$user] = $this->makeAccount();
@@ -80,6 +101,7 @@ class BillingAccessTest extends TestCase
         Sanctum::actingAs($user);
 
         $this->getJson('/api/segments')->assertStatus(402);
+        $this->getJson('/api/setup')->assertStatus(402);
         $this->postJson('/api/projects', [])->assertStatus(402);
         $this->getJson('/api/projects')->assertOk();
         $this->getJson('/api/billing/status')

@@ -36,13 +36,35 @@ class BillingService
 
     public function status(User $user): array
     {
-        return $this->statusPayload($user->billingAccount);
+        $payload = $this->statusPayload($user->billingAccount);
+        $payload['needsProject'] = $this->needsProject($user);
+
+        return $payload;
+    }
+
+    public function canUseSetup(?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        if ($this->allows($user->billingAccount)) {
+            return true;
+        }
+
+        return $this->needsProject($user);
+    }
+
+    public function needsProject(User $user): bool
+    {
+        return ! $user->organizations()->whereHas('projects')->exists();
     }
 
     public function summary(User $user): array
     {
         $account = $this->accountFor($user);
         $payload = $this->statusPayload($account);
+        $payload['needsProject'] = $this->needsProject($user);
         $payload['publishableKey'] = config('cashier.key');
         $payload['stripeReady'] = filled(config('cashier.secret'));
         $payload['plans'] = $this->plans();

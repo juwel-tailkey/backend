@@ -56,6 +56,16 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/billing/subscription/resume', [BillingController::class, 'resume']);
     Route::get('/billing/invoices/{invoice}/download', [BillingController::class, 'downloadInvoice']);
 
+    Route::middleware('billing.setup')->group(function () {
+        Route::get('/setup', [SetupController::class, 'show']);
+        Route::put('/setup/project', [SetupController::class, 'updateProject']);
+        Route::post('/setup/connect', [SetupController::class, 'connect']);
+        Route::get('/setup/goals', [SetupController::class, 'goals']);
+        Route::put('/setup/goal', [SetupController::class, 'updateGoal']);
+        Route::post('/setup/complete', [SetupController::class, 'complete']);
+        Route::post('/setup/users', [SetupController::class, 'addUser']);
+    });
+
     Route::middleware('billing.access')->group(function () {
     Route::get('/attribution/source-traffic', [AttributionController::class, 'sourceTraffic']);
     Route::get('/attribution/entry-points', [AttributionController::class, 'entryPoints']);
@@ -68,14 +78,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/charts/pageviews', [ChartController::class, 'pageviews']);
     Route::get('/charts/country-sessions', [ChartController::class, 'countrySessions']);
     Route::get('/tables/page-paths', [ChartController::class, 'pagePaths']);
-
-    Route::get('/setup', [SetupController::class, 'show']);
-    Route::put('/setup/project', [SetupController::class, 'updateProject']);
-    Route::post('/setup/connect', [SetupController::class, 'connect']);
-    Route::get('/setup/goals', [SetupController::class, 'goals']);
-    Route::put('/setup/goal', [SetupController::class, 'updateGoal']);
-    Route::post('/setup/complete', [SetupController::class, 'complete']);
-    Route::post('/setup/users', [SetupController::class, 'addUser']);
 
     Route::put('/projects/{project}/activate', [ProjectController::class, 'activate']);
     Route::get('/projects/{project}/goals', [ProjectController::class, 'goals']);
